@@ -74,7 +74,16 @@ interface AgyStdin {
   };
 }
 
+type HudLanguage = 'auto' | 'en' | 'zh';
+type ResolvedLanguage = 'en' | 'zh';
+
 interface HudConfig {
+  language: HudLanguage;
+  showModel: boolean;
+  showMode: boolean;
+  showProject: boolean;
+  showGitStatus: boolean;
+  showContext: boolean;
   showTools: boolean;
   showAgents: boolean;
   showTodos: boolean;
@@ -82,6 +91,7 @@ interface HudConfig {
   showSessionName: boolean;
   showSpeed: boolean;
   showCost: boolean;
+  showCounters: boolean;
   showSessionTokens: boolean;
   showPromptCache: boolean;
   showUsage: boolean;
@@ -91,6 +101,12 @@ interface HudConfig {
 }
 
 const DEFAULT_CONFIG: HudConfig = {
+  language: 'auto',
+  showModel: true,
+  showMode: true,
+  showProject: true,
+  showGitStatus: true,
+  showContext: true,
   showTools: true,
   showAgents: true,
   showTodos: true,
@@ -98,6 +114,7 @@ const DEFAULT_CONFIG: HudConfig = {
   showSessionName: true,
   showSpeed: true,
   showCost: true,
+  showCounters: true,
   showSessionTokens: true,
   showPromptCache: true,
   showUsage: true,
@@ -105,6 +122,107 @@ const DEFAULT_CONFIG: HudConfig = {
   showAheadBehind: true,
   toolsMaxVisible: 4,
 };
+
+interface Messages {
+  waitingData: string;
+  stateConfirm: string;
+  stateThinking: string;
+  stateRunning: string;
+  stateReviewing: string;
+  stateInit: string;
+  stateAuth: string;
+  stateError: string;
+  sandbox: string;
+  outputSpeed: (rate: string) => string;
+  artifacts: (n: number) => string;
+  tasks: (n: number) => string;
+  queued: (n: number) => string;
+  context: string;
+  inputShort: string;
+  outputShort: string;
+  cacheShort: string;
+  quota: string;
+  quotaWeekly: string;
+  quotaDaily: string;
+  quotaResetIn: (dur: string) => string;
+  quotaLimitReached: (dur: string) => string;
+  cache: string;
+  moreItems: (n: number) => string;
+  allStepsDone: string;
+  tokensLabel: string;
+}
+
+const MESSAGES: Record<ResolvedLanguage, Messages> = {
+  en: {
+    waitingData: 'waiting for session data...',
+    stateConfirm: '⚠ Confirm',
+    stateThinking: '◐ Thinking',
+    stateRunning: '◐ Running',
+    stateReviewing: '◐ Reviewing',
+    stateInit: '◐ Init',
+    stateAuth: '◐ Auth',
+    stateError: '✗ Error',
+    sandbox: 'sandbox',
+    outputSpeed: (rate) => `out: ${rate} tok/s`,
+    artifacts: (n) => `artifacts×${n}`,
+    tasks: (n) => `tasks×${n}`,
+    queued: (n) => `queued×${n}`,
+    context: 'Context',
+    inputShort: 'in',
+    outputShort: 'out',
+    cacheShort: 'cache',
+    quota: 'Usage',
+    quotaWeekly: '7d',
+    quotaDaily: '1d',
+    quotaResetIn: (dur) => `resets in ${dur}`,
+    quotaLimitReached: (dur) => (dur ? `⚠ Limit reached (${dur})` : '⚠ Limit reached'),
+    cache: 'Cache',
+    moreItems: (n) => `+${n} more`,
+    allStepsDone: 'All steps completed',
+    tokensLabel: 'Tokens',
+  },
+  zh: {
+    waitingData: '等待会话数据...',
+    stateConfirm: '⚠ 待确认',
+    stateThinking: '◐ 思考中',
+    stateRunning: '◐ 执行中',
+    stateReviewing: '◐ 审阅中',
+    stateInit: '◐ 初始化',
+    stateAuth: '◐ 认证中',
+    stateError: '✗ 异常',
+    sandbox: '沙盒',
+    outputSpeed: (rate) => `输出: ${rate} tok/s`,
+    artifacts: (n) => `产物×${n}`,
+    tasks: (n) => `任务×${n}`,
+    queued: (n) => `排队×${n}`,
+    context: '上下文',
+    inputShort: '输入',
+    outputShort: '输出',
+    cacheShort: '缓存',
+    quota: '配额',
+    quotaWeekly: '周',
+    quotaDaily: '日',
+    quotaResetIn: (dur) => `重置于 ${dur}`,
+    quotaLimitReached: (dur) => (dur ? `⚠ 已达上限 (${dur})` : '⚠ 已达上限'),
+    cache: '缓存',
+    moreItems: (n) => `+${n} 项`,
+    allStepsDone: '所有步骤已完成',
+    tokensLabel: 'Tokens',
+  },
+};
+
+function resolveLanguage(lang: HudLanguage | string | undefined): ResolvedLanguage {
+  if (lang === 'en' || lang === 'zh') return lang;
+  const envLocale = (
+    process.env.AGY_HUD_LANG ||
+    process.env.LC_ALL ||
+    process.env.LC_MESSAGES ||
+    process.env.LANG ||
+    ''
+  ).toLowerCase();
+  if (envLocale.startsWith('zh') || envLocale.includes('zh_')) return 'zh';
+  return 'en';
+}
 
 interface GitFileEntry {
   type: 'added' | 'modified' | 'deleted';
@@ -349,7 +467,9 @@ function formatCost(cost: AgyStdin['cost']): string | null {
 // ============================================================================
 
 function loadConfig(): HudConfig {
-  const cfgPath = path.join(os.homedir(), '.gemini', 'antigravity-cli', 'agy-hud.config.json');
+  const cfgPath =
+    process.env.AGY_HUD_CONFIG ||
+    path.join(os.homedir(), '.gemini', 'antigravity-cli', 'agy-hud.config.json');
   try {
     if (fs.existsSync(cfgPath)) {
       const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as Partial<HudConfig>;
@@ -678,23 +798,23 @@ function parseAgyTranscript(
 // Line Renderers
 // ============================================================================
 
-function formatAgentStateBadge(stdin: AgyStdin): string | null {
+function formatAgentStateBadge(stdin: AgyStdin, msg: Messages): string | null {
   if (stdin.tool_confirmation_pending) {
-    return c.yellow('⚠ 待确认');
+    return c.yellow(msg.stateConfirm);
   }
   switch (stdin.agent_state) {
     case 'working':
-      return c.cyan('◐ 思考中');
+      return c.cyan(msg.stateThinking);
     case 'tool_use':
-      return c.yellow('◐ 执行中');
+      return c.yellow(msg.stateRunning);
     case 'reviewing':
-      return c.magenta('◐ 审阅中');
+      return c.magenta(msg.stateReviewing);
     case 'initializing':
-      return c.dim('◐ 初始化');
+      return c.dim(msg.stateInit);
     case 'authenticating':
-      return c.yellow('◐ 认证中');
+      return c.yellow(msg.stateAuth);
     case 'error':
-      return c.red('✗ 异常');
+      return c.red(msg.stateError);
     default:
       return null;
   }
@@ -706,56 +826,63 @@ function renderProjectLine(
   transcript: TranscriptSummary,
   speed: number | null,
   config: HudConfig,
+  msg: Messages,
 ): string | null {
   const parts: string[] = [];
 
   // 1. Model badge: [Gemini 4 Neon (Medium)]
-  const modelName = stdin.model?.display_name || stdin.model?.id;
-  if (modelName) {
-    let badge = modelName;
-    if (stdin.plan_tier) {
-      badge += ` | ${stdin.plan_tier}`;
+  if (config.showModel) {
+    const modelName = stdin.model?.display_name || stdin.model?.id;
+    if (modelName) {
+      let badge = modelName;
+      if (stdin.plan_tier) {
+        badge += ` | ${stdin.plan_tier}`;
+      }
+      parts.push(c.cyan(`[${badge}]`));
     }
-    parts.push(c.cyan(`[${badge}]`));
   }
 
   // 2. Cycle mode / Vim / Sandbox / Agent state badges
-  const metaBadges: string[] = [];
-  if (stdin.cycle_mode) {
-    const modeColor = stdin.cycle_mode === 'plan' ? c.magenta : stdin.cycle_mode === 'auto' ? c.green : c.yellow;
-    metaBadges.push(modeColor(stdin.cycle_mode));
-  }
-  if (stdin.sandbox?.enabled) {
-    metaBadges.push(c.green('沙盒'));
-  }
-  if (stdin.vim?.mode) {
-    metaBadges.push(c.dim(`VIM:${stdin.vim.mode}`));
-  }
-  const stateBadge = formatAgentStateBadge(stdin);
-  if (stateBadge) {
-    metaBadges.push(stateBadge);
-  }
-  if (metaBadges.length > 0) {
-    parts.push(metaBadges.join(' '));
+  if (config.showMode) {
+    const metaBadges: string[] = [];
+    if (stdin.cycle_mode) {
+      const modeColor = stdin.cycle_mode === 'plan' ? c.magenta : stdin.cycle_mode === 'auto' ? c.green : c.yellow;
+      metaBadges.push(modeColor(stdin.cycle_mode));
+    }
+    if (stdin.sandbox?.enabled) {
+      metaBadges.push(c.green(msg.sandbox));
+    }
+    if (stdin.vim?.mode) {
+      metaBadges.push(c.dim(`VIM:${stdin.vim.mode}`));
+    }
+    const stateBadge = formatAgentStateBadge(stdin, msg);
+    if (stateBadge) {
+      metaBadges.push(stateBadge);
+    }
+    if (metaBadges.length > 0) {
+      parts.push(metaBadges.join(' '));
+    }
   }
 
   // 3. Project directory + Git status
   const cwd = stdin.workspace?.current_dir || stdin.cwd;
-  const projectPart = cwd ? c.yellow(path.basename(cwd) || cwd) : '';
+  const projectPart = config.showProject && cwd ? c.yellow(path.basename(cwd) || cwd) : '';
 
   let gitPart = '';
-  if (gitStatus) {
-    const branchText = gitStatus.branch + (gitStatus.dirty ? '*' : '');
-    const inner: string[] = [c.cyan(branchText)];
-    if (gitStatus.ahead > 0) inner.push(c.cyan(`↑${gitStatus.ahead}`));
-    if (gitStatus.behind > 0) inner.push(c.cyan(`↓${gitStatus.behind}`));
-    const diffParts: string[] = [];
-    if (gitStatus.totalAdded > 0) diffParts.push(c.green(`+${gitStatus.totalAdded}`));
-    if (gitStatus.totalDeleted > 0) diffParts.push(c.red(`-${gitStatus.totalDeleted}`));
-    if (diffParts.length > 0) inner.push(`[${diffParts.join(' ')}]`);
-    gitPart = `${c.magenta('git:(')}${inner.join(' ')}${c.magenta(')')}`;
-  } else if (stdin.vcs?.type) {
-    gitPart = c.magenta(`${stdin.vcs.type}`);
+  if (config.showGitStatus) {
+    if (gitStatus) {
+      const branchText = gitStatus.branch + (gitStatus.dirty ? '*' : '');
+      const inner: string[] = [c.cyan(branchText)];
+      if (gitStatus.ahead > 0) inner.push(c.cyan(`↑${gitStatus.ahead}`));
+      if (gitStatus.behind > 0) inner.push(c.cyan(`↓${gitStatus.behind}`));
+      const diffParts: string[] = [];
+      if (gitStatus.totalAdded > 0) diffParts.push(c.green(`+${gitStatus.totalAdded}`));
+      if (gitStatus.totalDeleted > 0) diffParts.push(c.red(`-${gitStatus.totalDeleted}`));
+      if (diffParts.length > 0) inner.push(`[${diffParts.join(' ')}]`);
+      gitPart = `${c.magenta('git:(')}${inner.join(' ')}${c.magenta(')')}`;
+    } else if (stdin.vcs?.type) {
+      gitPart = c.magenta(`${stdin.vcs.type}`);
+    }
   }
 
   if (projectPart && gitPart) {
@@ -785,28 +912,36 @@ function renderProjectLine(
 
   // 7. Output speed
   if (config.showSpeed && speed !== null) {
-    parts.push(c.dim(`输出: ${speed.toFixed(1)} tok/s`));
+    parts.push(c.dim(msg.outputSpeed(speed.toFixed(1))));
   }
 
   // 8. AGY native counters (artifacts, background tasks, queued messages)
-  const counters: string[] = [];
-  if (stdin.artifact_count && stdin.artifact_count > 0) {
-    counters.push(`产物×${stdin.artifact_count}`);
-  }
-  if (stdin.task_count && stdin.task_count > 0) {
-    counters.push(`任务×${stdin.task_count}`);
-  }
-  if (stdin.pending_input_count && stdin.pending_input_count > 0) {
-    counters.push(`排队×${stdin.pending_input_count}`);
-  }
-  if (counters.length > 0) {
-    parts.push(c.dim(counters.join(' ')));
+  if (config.showCounters) {
+    const counters: string[] = [];
+    if (stdin.artifact_count && stdin.artifact_count > 0) {
+      counters.push(msg.artifacts(stdin.artifact_count));
+    }
+    if (stdin.task_count && stdin.task_count > 0) {
+      counters.push(msg.tasks(stdin.task_count));
+    }
+    if (stdin.pending_input_count && stdin.pending_input_count > 0) {
+      counters.push(msg.queued(stdin.pending_input_count));
+    }
+    if (counters.length > 0) {
+      parts.push(c.dim(counters.join(' ')));
+    }
   }
 
   return parts.length > 0 ? parts.join(' │ ') : null;
 }
 
-function renderContextSegment(stdin: AgyStdin, barWidth: number): string | null {
+function renderContextSegment(
+  stdin: AgyStdin,
+  barWidth: number,
+  config: HudConfig,
+  msg: Messages,
+): string | null {
+  if (!config.showContext) return null;
   const cw = stdin.context_window;
   if (!cw) return null;
 
@@ -822,7 +957,7 @@ function renderContextSegment(stdin: AgyStdin, barWidth: number): string | null 
   }
 
   const color = getContextAnsi(percent);
-  let line = `${c.dim('上下文')} ${renderBar(percent, barWidth, color)} ${color}${percent}%${RESET}`;
+  let line = `${c.dim(msg.context)} ${renderBar(percent, barWidth, color)} ${color}${percent}%${RESET}`;
 
   if (percent >= 85 && cw.current_usage) {
     const inp = formatTokens(cw.current_usage.input_tokens ?? 0);
@@ -830,7 +965,7 @@ function renderContextSegment(stdin: AgyStdin, barWidth: number): string | null 
       (cw.current_usage.cache_creation_input_tokens ?? 0) +
         (cw.current_usage.cache_read_input_tokens ?? 0),
     );
-    line += c.dim(` (输入: ${inp}, 缓存: ${cache})`);
+    line += c.dim(` (${msg.inputShort}: ${inp}, ${msg.cacheShort}: ${cache})`);
   }
 
   return line;
@@ -838,7 +973,11 @@ function renderContextSegment(stdin: AgyStdin, barWidth: number): string | null 
 
 type QuotaBucket = NonNullable<AgyStdin['quota']>[string];
 
-function classifyQuotaBucket(key: string, bucket: QuotaBucket): { label: string; order: number; group: string } {
+function classifyQuotaBucket(
+  key: string,
+  bucket: QuotaBucket,
+  msg: Messages,
+): { label: string; order: number; group: string } {
   const lower = key.toLowerCase();
   const secs = bucket.reset_in_seconds;
 
@@ -846,37 +985,47 @@ function classifyQuotaBucket(key: string, bucket: QuotaBucket): { label: string;
     return { label: '5h', order: 1, group: '5h' };
   }
   if (/(?:^|[-_])(7d|week|weekly|seven_day)(?:$|[-_])/.test(lower)) {
-    return { label: '周', order: 2, group: 'weekly' };
+    return { label: msg.quotaWeekly, order: 2, group: 'weekly' };
   }
   if (/(?:^|[-_])(1d|24h|day|daily)(?:$|[-_])/.test(lower)) {
-    return { label: '日', order: 1.5, group: 'daily' };
+    return { label: msg.quotaDaily, order: 1.5, group: 'daily' };
   }
 
   // Fallback heuristic by reset_in_seconds when bucket ID is opaque
   if (typeof secs === 'number' && secs > 0) {
     if (secs <= 6 * 3600) return { label: '5h', order: 1, group: '5h' };
-    if (secs > 24 * 3600) return { label: '周', order: 2, group: 'weekly' };
+    if (secs > 24 * 3600) return { label: msg.quotaWeekly, order: 2, group: 'weekly' };
   }
 
   const shortKey = key.replace(/^(gemini|claude|antigravity)[-_]/i, '');
   return { label: truncatePlain(shortKey || key, 12), order: 3, group: `other:${lower}` };
 }
 
-function formatSingleQuotaBucket(label: string, bucket: QuotaBucket, barWidth: number): string {
+function formatSingleQuotaBucket(
+  label: string,
+  bucket: QuotaBucket,
+  barWidth: number,
+  msg: Messages,
+): string {
   const rem = Math.min(1, Math.max(0, bucket.remaining_fraction ?? 1));
   const usedPercent = Math.round((1 - rem) * 100);
   const resetStr = formatResetSeconds(bucket.reset_in_seconds);
-  const resetSuffix = resetStr ? c.dim(` (重置于 ${resetStr})`) : '';
+  const resetSuffix = resetStr ? c.dim(` (${msg.quotaResetIn(resetStr)})`) : '';
 
   if (usedPercent >= 100) {
-    return `${c.dim(label)} ${c.red(`⚠ 已达上限${resetStr ? ` (${resetStr})` : ''}`)}`;
+    return `${c.dim(label)} ${c.red(msg.quotaLimitReached(resetStr))}`;
   }
 
   const color = getQuotaAnsi(usedPercent);
   return `${c.dim(label)} ${renderBar(usedPercent, barWidth, color)} ${color}${usedPercent}%${RESET}${resetSuffix}`;
 }
 
-function renderQuotaSegment(stdin: AgyStdin, barWidth: number, config: HudConfig): string | null {
+function renderQuotaSegment(
+  stdin: AgyStdin,
+  barWidth: number,
+  config: HudConfig,
+  msg: Messages,
+): string | null {
   if (!config.showUsage || !stdin.quota) return null;
 
   const entries = Object.entries(stdin.quota).filter(
@@ -887,7 +1036,7 @@ function renderQuotaSegment(stdin: AgyStdin, barWidth: number, config: HudConfig
   // Deduplicate by window group (e.g. 5h, weekly), keeping the most constrained bucket per group
   const byGroup = new Map<string, { label: string; order: number; bucket: QuotaBucket }>();
   for (const [key, bucket] of entries) {
-    const info = classifyQuotaBucket(key, bucket);
+    const info = classifyQuotaBucket(key, bucket, msg);
     const existing = byGroup.get(info.group);
     if (!existing || (bucket.remaining_fraction ?? 1) < (existing.bucket.remaining_fraction ?? 1)) {
       byGroup.set(info.group, { label: info.label, order: info.order, bucket });
@@ -895,12 +1044,12 @@ function renderQuotaSegment(stdin: AgyStdin, barWidth: number, config: HudConfig
   }
 
   const ordered = Array.from(byGroup.values()).sort((a, b) => a.order - b.order);
-  const parts = ordered.map((item) => formatSingleQuotaBucket(item.label, item.bucket, barWidth));
+  const parts = ordered.map((item) => formatSingleQuotaBucket(item.label, item.bucket, barWidth, msg));
 
-  return `${c.dim('配额')} ${parts.join(' | ')}`;
+  return `${c.dim(msg.quota)} ${parts.join(' | ')}`;
 }
 
-function renderCacheSegment(stdin: AgyStdin, config: HudConfig): string | null {
+function renderCacheSegment(stdin: AgyStdin, config: HudConfig, msg: Messages): string | null {
   if (!config.showPromptCache) return null;
   const cur = stdin.context_window?.current_usage;
   if (!cur) return null;
@@ -915,10 +1064,10 @@ function renderCacheSegment(stdin: AgyStdin, config: HudConfig): string | null {
 
   const hitPct = Math.round((cacheRead / inputTotal) * 100);
   const valColor = hitPct >= 50 ? c.green : hitPct >= 20 ? c.yellow : c.dim;
-  return `${c.dim('缓存')} ${valColor(`${hitPct}%`)} ${c.dim(`(${formatTokens(cacheRead)})`)}`;
+  return `${c.dim(msg.cache)} ${valColor(`${hitPct}%`)} ${c.dim(`(${formatTokens(cacheRead)})`)}`;
 }
 
-function renderToolsLine(transcript: TranscriptSummary, config: HudConfig): string | null {
+function renderToolsLine(transcript: TranscriptSummary, config: HudConfig, msg: Messages): string | null {
   if (!config.showTools) return null;
   const parts: string[] = [];
 
@@ -935,7 +1084,7 @@ function renderToolsLine(transcript: TranscriptSummary, config: HudConfig): stri
 
   const hidden = sorted.length - visible.length;
   if (hidden > 0) {
-    parts.push(c.dim(`+${hidden} more`));
+    parts.push(c.dim(msg.moreItems(hidden)));
   }
 
   return parts.length > 0 ? parts.join(' | ') : null;
@@ -960,7 +1109,7 @@ function renderSubagentsLine(stdin: AgyStdin, config: HudConfig): string | null 
   return items.join(' | ');
 }
 
-function renderTodosLine(transcript: TranscriptSummary, config: HudConfig): string | null {
+function renderTodosLine(transcript: TranscriptSummary, config: HudConfig, msg: Messages): string | null {
   if (!config.showTodos || transcript.steps.length === 0) return null;
 
   const total = transcript.steps.length;
@@ -969,7 +1118,7 @@ function renderTodosLine(transcript: TranscriptSummary, config: HudConfig): stri
 
   if (!inProgress) {
     if (done === total && total > 0) {
-      return `${c.green('✓')} 所有步骤已完成 ${c.dim(`(${done}/${total})`)}`;
+      return `${c.green('✓')} ${msg.allStepsDone} ${c.dim(`(${done}/${total})`)}`;
     }
     return null;
   }
@@ -981,6 +1130,7 @@ function renderGitFilesLine(
   gitStatus: GitStatus | null,
   terminalWidth: number,
   config: HudConfig,
+  msg: Messages,
 ): string | null {
   if (!config.showGitFileStats || !gitStatus) return null;
   if (terminalWidth < 60) return null;
@@ -1008,7 +1158,7 @@ function renderGitFilesLine(
     parts.push(entry);
   }
 
-  if (overflow > 0) parts.push(c.dim(`+${overflow} more`));
+  if (overflow > 0) parts.push(c.dim(msg.moreItems(overflow)));
   if (gitStatus.untracked > 0) parts.push(c.dim(`?${gitStatus.untracked}`));
 
   return parts.join('  ');
@@ -1018,6 +1168,7 @@ function renderSessionTokensLine(
   stdin: AgyStdin,
   transcript: TranscriptSummary,
   config: HudConfig,
+  msg: Messages,
 ): string | null {
   if (!config.showSessionTokens) return null;
   const cw = stdin.context_window;
@@ -1033,10 +1184,10 @@ function renderSessionTokensLine(
   const total = inp + out;
   if (total <= 0) return null;
 
-  const detail = [`输入: ${formatTokens(inp)}`, `输出: ${formatTokens(out)}`];
-  if (cache > 0) detail.push(`缓存: ${formatTokens(cache)}`);
+  const detail = [`${msg.inputShort}: ${formatTokens(inp)}`, `${msg.outputShort}: ${formatTokens(out)}`];
+  if (cache > 0) detail.push(`${msg.cacheShort}: ${formatTokens(cache)}`);
 
-  return c.dim(`Tokens ${formatTokens(total)} (${detail.join(', ')})`);
+  return c.dim(`${msg.tokensLabel} ${formatTokens(total)} (${detail.join(', ')})`);
 }
 
 // ============================================================================
@@ -1056,13 +1207,16 @@ async function readStdin(): Promise<AgyStdin | null> {
 
 async function main(): Promise<void> {
   try {
+    const config = loadConfig();
+    const lang = resolveLanguage(config.language);
+    const msg = MESSAGES[lang];
+
     const stdin = await readStdin();
     if (!stdin) {
-      console.log(c.dim('[agy-hud] 等待会话数据...'));
+      console.log(c.dim(`[agy-hud] ${msg.waitingData}`));
       return;
     }
 
-    const config = loadConfig();
     const termWidth =
       (typeof stdin.terminal_width === 'number' && stdin.terminal_width > 20
         ? stdin.terminal_width
@@ -1071,21 +1225,22 @@ async function main(): Promise<void> {
     const barWidth = maxWidth < 80 ? 8 : 10;
 
     const cwd = stdin.workspace?.current_dir || stdin.cwd;
-    const gitStatus = cwd ? getGitStatus(cwd, config) : null;
+    const needsGit = config.showGitStatus || config.showGitFileStats;
+    const gitStatus = cwd && needsGit ? getGitStatus(cwd, config) : null;
     const transcript = parseAgyTranscript(stdin);
     const speed = config.showSpeed ? computeOutputSpeed(stdin) : null;
 
     const lines: string[] = [];
 
     // Line 1: Model │ State │ Project git:(branch) │ Title │ Duration │ Cost │ Speed
-    const projectLine = renderProjectLine(stdin, gitStatus, transcript, speed, config);
+    const projectLine = renderProjectLine(stdin, gitStatus, transcript, speed, config, msg);
     if (projectLine) lines.push(projectLine);
 
     // Line 2: Context │ Quota │ Cache (merged like claude-hud mergeGroups, auto-stacks if narrow)
     const meterSegments = [
-      renderContextSegment(stdin, barWidth),
-      renderQuotaSegment(stdin, barWidth, config),
-      renderCacheSegment(stdin, config),
+      renderContextSegment(stdin, barWidth, config, msg),
+      renderQuotaSegment(stdin, barWidth, config, msg),
+      renderCacheSegment(stdin, config, msg),
     ].filter((s): s is string => Boolean(s));
 
     if (meterSegments.length > 0) {
@@ -1098,21 +1253,21 @@ async function main(): Promise<void> {
     }
 
     // Activity lines: Tools, Subagents, Steps/Todos
-    const toolsLine = renderToolsLine(transcript, config);
+    const toolsLine = renderToolsLine(transcript, config, msg);
     if (toolsLine) lines.push(toolsLine);
 
     const agentsLine = renderSubagentsLine(stdin, config);
     if (agentsLine) lines.push(agentsLine);
 
-    const todosLine = renderTodosLine(transcript, config);
+    const todosLine = renderTodosLine(transcript, config, msg);
     if (todosLine) lines.push(todosLine);
 
     // Git file stats line
-    const gitFilesLine = renderGitFilesLine(gitStatus, maxWidth, config);
+    const gitFilesLine = renderGitFilesLine(gitStatus, maxWidth, config, msg);
     if (gitFilesLine) lines.push(gitFilesLine);
 
     // Cumulative session tokens line
-    const tokensLine = renderSessionTokensLine(stdin, transcript, config);
+    const tokensLine = renderSessionTokensLine(stdin, transcript, config, msg);
     if (tokensLine) lines.push(tokensLine);
 
     const outputLines = lines.flatMap((line) => wrapBySeparator(line, maxWidth));
