@@ -1,0 +1,27 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "agy-hud",
+  "displayName": "AGY HUD",
+  "version": "0.1.0",
+  "description": "A Claude-HUD-inspired multi-line status line for Antigravity CLI showing context, quota, cache hit rate, git diff, tools, subagents, and session stats.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Set up AGY HUD as my CLI status line",
+    "Configure which AGY HUD segments are displayed",
+    "Switch AGY HUD to compact mode"
+  ],
+  "author": {
+    "name": "FateSky12",
+    "url": "https://github.com/FateSky12"
+  },
+  "license": "MIT",
+  "keywords": [
+    "statusline",
+    "hud",
+    "cli",
+    "tui",
+    "context",
+    "quota",
+    "git"
+  ]
+}

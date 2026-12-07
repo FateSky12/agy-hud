@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <rect x="12" y="12" width="104" height="104" rx="22" fill="#0F172A" stroke="#38BDF8" stroke-width="3"/>
+  <!-- Top HUD bar: model + status dot -->
+  <circle cx="30" cy="36" r="5" fill="#22C55E"/>
+  <rect x="42" y="31" width="56" height="10" rx="5" fill="#38BDF8"/>
+  <!-- Context progress bar -->
+  <rect x="25" y="54" width="78" height="12" rx="6" fill="#1E293B"/>
+  <rect x="25" y="54" width="48" height="12" rx="6" fill="#34D399"/>
+  <!-- Quota progress bar -->
+  <rect x="25" y="74" width="78" height="12" rx="6" fill="#1E293B"/>
+  <rect x="25" y="74" width="32" height="12" rx="6" fill="#60A5FA"/>
+  <!-- Bottom activity pips -->
+  <rect x="25" y="94" width="22" height="8" rx="4" fill="#FBBF24"/>
+  <rect x="53" y="94" width="22" height="8" rx="4" fill="#A78BFA"/>
+  <rect x="81" y="94" width="22" height="8" rx="4" fill="#64748B"/>
+</svg>
